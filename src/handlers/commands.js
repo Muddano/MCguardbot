@@ -104,9 +104,14 @@ async function resolveTarget(message, args) {
   return null;
 }
 
-function reasonFrom(args, lang) {
-  const parts = String(args ?? '').trim().split(/\s+/).slice(1).join(' ');
-  return parts || t(lang, 'ban_reason_default');
+// /ban <sabab> with a reply keeps the whole text. Only a target word
+// (/ban @user sabab) or a duration (/ban 1d sabab) is dropped.
+function reasonFrom(message, args, lang) {
+  const words = String(args ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length && !message.reply_to_message?.from) words.shift();
+  if (words.length && parseDuration(words[0]) !== null) words.shift();
+  const reason = words.join(' ').trim();
+  return reason || t(lang, 'ban_reason_default');
 }
 
 async function deny(message) {
@@ -173,7 +178,7 @@ export async function handleCommand(message) {
     if (already) return !!(await tg.sendMessage(chatId, t(lang, 'report_already')));
     await db().run(
       'INSERT INTO reports (id, chat_id, target_user, reporter, message_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [crypto.randomUUID(), String(chatId), String(target.id), String(message.from.id), message.message_id, reasonFrom(args, lang), now()],
+      [crypto.randomUUID(), String(chatId), String(target.id), String(message.from.id), message.message_id, reasonFrom(message, args, lang), now()],
     );
     const rows = await db().all('SELECT DISTINCT reporter FROM reports WHERE chat_id = ? AND target_user = ?', [
       String(chatId),
@@ -188,9 +193,9 @@ export async function handleCommand(message) {
       await tg.deleteMessage(chatId, message.reply_to_message?.message_id ?? message.message_id).catch(() => {});
     }
     if (settings.reports.notifyAdmins) {
-      await tg.sendMessage(chatId, `🚩 ${userMention(target)} — ${escapeHtml(reasonFrom(args, lang))}`);
+      await tg.sendMessage(chatId, `🚩 ${userMention(target)} — ${escapeHtml(reasonFrom(message, args, lang))}`);
     }
-    await logAction(chatId, 'report', target.id, message.from.id, reasonFrom(args, lang), `${rows.length}`);
+    await logAction(chatId, 'report', target.id, message.from.id, reasonFrom(message, args, lang), `${rows.length}`);
     return true;
   }
 
@@ -212,7 +217,7 @@ export async function handleCommand(message) {
       if (!target) return !!(await tg.sendMessage(chatId, t(lang, 'no_target')));
       const res = await warn(chatId, target, {
         by: message.from,
-        reason: reasonFrom(args, lang),
+        reason: reasonFrom(message, args, lang),
         messageId: message.message_id,
         deleteMessage: settings.warns?.deleteWarned,
       });
@@ -234,7 +239,7 @@ export async function handleCommand(message) {
       const target = await resolveTarget(message, args);
       if (!target) return !!(await tg.sendMessage(chatId, t(lang, 'no_target')));
       const dur = parseDuration(args.split(/\s+/)[0]);
-      await ban(chatId, target, { by: message.from, reason: reasonFrom(args, lang), seconds: dur && dur > 0 ? dur : 0 });
+      await ban(chatId, target, { by: message.from, reason: reasonFrom(message, args, lang), seconds: dur && dur > 0 ? dur : 0 });
       return true;
     }
     case 'unban': {
@@ -247,7 +252,7 @@ export async function handleCommand(message) {
     case 'remove': {
       const target = await resolveTarget(message, args);
       if (!target) return !!(await tg.sendMessage(chatId, t(lang, 'no_target')));
-      await kick(chatId, target, { by: message.from, reason: reasonFrom(args, lang) });
+      await kick(chatId, target, { by: message.from, reason: reasonFrom(message, args, lang) });
       return true;
     }
     case 'mute':
@@ -255,7 +260,7 @@ export async function handleCommand(message) {
       const target = await resolveTarget(message, args);
       if (!target) return !!(await tg.sendMessage(chatId, t(lang, 'no_target')));
       const seconds = parseDuration(args.split(/\s+/)[0]) ?? 3600;
-      await mute(chatId, target, seconds, { by: message.from, reason: reasonFrom(args, lang) });
+      await mute(chatId, target, seconds, { by: message.from, reason: reasonFrom(message, args, lang) });
       return true;
     }
     case 'unmute':
@@ -268,7 +273,7 @@ export async function handleCommand(message) {
     case 'lock': {
       const target = await resolveTarget(message, args);
       if (!target) return !!(await tg.sendMessage(chatId, t(lang, 'no_target')));
-      await lockUser(chatId, target.id, reasonFrom(args, lang));
+      await lockUser(chatId, target.id, reasonFrom(message, args, lang));
       await ban(chatId, target, { by: message.from, reason: 'locked', silent: true });
       await tg.sendMessage(chatId, `🔒 ${userMention(target)}`);
       return true;
