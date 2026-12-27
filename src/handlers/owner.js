@@ -51,11 +51,30 @@ export async function ownerMenu(page = 0) {
   }
   rows.push([{ text: '📨 Xabar yuborish', callback_data: 'own:bc:start' }]);
   rows.push([{ text: '📊 Statistika', callback_data: 'own:stats' }]);
-  const text =
-    '👑 <b>Admin panel</b>\n\n' +
-    `Bot ulangan guruhlar: <b>${list.length}</b> ta\n\n` +
-    'Guruhni tanlang: bot havola tashlab beradi va sozlamalarni ko‘rsatadi.\n' +
-    'Yoki: <code>/link &lt;guruh id yoki @username&gt;</code>';
+  const text = [
+    '👑 <b>Admin panel</b>',
+    '',
+    '<b>Filtr va himoya</b>',
+    '• So‘kinish va haqorat (uz, ru, en) — matn, rasm yozuvi, so‘rovda ham',
+    '• Havola va reklama filtri + oq ro‘yxat',
+    '• Kanalga majburiy obuna, captcha, antiflood, raid rejim',
+    '• Soxta admin, usernamesiz, bot akkauntlar, skam havolalar',
+    '• Shikoyat: <code>/report</code> yoki <code>!report</code>',
+    '',
+    '<b>Choralar</b>',
+    '• warn, mute, kick, ban, unban, unmute, lock, unlock, purge',
+    '• 3 ta ogohlantirish → avtomatik ban',
+    '• Maxsus so‘zlar (o‘zingiz tanlagan chora) va log kanali',
+    '',
+    '<b>Shu panel</b>',
+    '• Guruh kartasi, taklif havolasi: <code>/link</code>, <code>/newlink</code>, <code>/revokelink</code>',
+    '• Xabar yuborish: <code>/send</code> — foydalanuvchilar, guruhlar, hammaga',
+    '• Tugmalar: <code>/btn</code> — har qator tugma, <code>|</code> bilan bo‘lish, rang',
+    '• Statistika: <code>/stats</code>, chiqish: <code>/leave</code>',
+    '',
+    `💬 Bot ulangan guruhlar: <b>${list.length}</b> ta`,
+    'Guruhni tanlang yoki <code>/link &lt;id yoki @username&gt;</code>',
+  ].join('\n');
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
