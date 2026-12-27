@@ -9,7 +9,9 @@ import { unmute, mute } from '../core/punish.js';
 import { handleOwnerMessage, handleBroadcastContent, ownerMenu } from '../handlers/owner.js';
 import {
   SUPPORT_BUTTON,
+  SUPPORT_TEXT,
   isWriting,
+  startWriting,
   stopWriting,
   forwardToOwner,
   deliverAdminReply,
@@ -18,7 +20,20 @@ import {
 
 const GUEST_TEXT =
   '👋 Salom! Bu bot guruhlarni boshqaradi.\n\n' +
-  'Savolingiz bo‘lsa, quyidagi tugmani bosing — xabaringiz adminga yetadi va javobini shu yerda olasiz.';
+  'Savolingiz bo‘lsa, pastdagi <b>✍️ Adminga yozish</b> tugmasini bosing — xabaringiz adminga yetadi va javobini shu yerda olasiz.';
+
+const WRITE_TEXT =
+  '✍️ <b>Adminga murojaat</b>\n\n' +
+  'Xabaringizni shu chatga yozing — u adminga yetadi va javobini shu yerda olasiz.\n\n' +
+  'Bekor qilish: /cancel';
+
+/** The button sits under the input field, always in reach. */
+const supportKeyboard = {
+  keyboard: [[{ text: SUPPORT_TEXT }]],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: 'Xabaringizni yozing…',
+};
 
 async function handleGuest(message, lang) {
   const chatId = message.chat.id;
@@ -26,16 +41,23 @@ async function handleGuest(message, lang) {
   if (await isWriting(message.from.id)) {
     if (/^\/(cancel|bekor)\b/i.test(text)) {
       await stopWriting(message.from.id);
-      await tg.sendMessage(chatId, '❌ Bekor qilindi.');
+      await tg.sendMessage(chatId, '❌ Bekor qilindi.', { reply_markup: supportKeyboard });
       return;
     }
-    if (!/^\/(start|help)\b/i.test(text)) {
+    if (!/^\/(start|help)\b/i.test(text) && text !== SUPPORT_TEXT) {
       await forwardToOwner(message);
-      await tg.sendMessage(chatId, '✅ Xabaringiz adminga yuborildi. Javob shu chatga keladi.');
+      await tg.sendMessage(chatId, '✅ Xabaringiz adminga yuborildi. Javob shu chatga keladi.', {
+        reply_markup: supportKeyboard,
+      });
       return;
     }
   }
-  await tg.sendMessage(chatId, GUEST_TEXT, { reply_markup: { inline_keyboard: [[SUPPORT_BUTTON]] } });
+  if (text === SUPPORT_TEXT) {
+    await startWriting(message.from.id);
+    await tg.sendMessage(chatId, WRITE_TEXT, { reply_markup: supportKeyboard });
+    return;
+  }
+  await tg.sendMessage(chatId, GUEST_TEXT, { reply_markup: supportKeyboard });
   void lang;
 }
 

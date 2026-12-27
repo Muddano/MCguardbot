@@ -2,8 +2,9 @@ import { db, kvGet, kvSet, now } from './db.js';
 import { tg, escapeHtml } from '../telegram/api.js';
 import { ownerId } from '../config.js';
 
-/** The one inline button every user gets to reach the bot admin. */
-export const SUPPORT_BUTTON = { text: '✍️ Adminga yozish', callback_data: 'sup:w' };
+/** The one button every user gets to reach the bot admin. */
+export const SUPPORT_TEXT = '✍️ Adminga yozish';
+export const SUPPORT_BUTTON = { text: SUPPORT_TEXT, callback_data: 'sup:w' };
 
 const key = (id) => `sup:${id}`;
 export const isWriting = async (id) => Number(await kvGet(key(id), 0)) === 1;

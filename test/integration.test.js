@@ -512,7 +512,8 @@ test('guest writes to the admin through the button, admin answers with a reply',
   await handleUpdate(privateMessage(guest, '/start'));
   const greeting = lastOf('sendMessage');
   assert.equal(greeting.chat_id, guest);
-  assert.equal(greeting.reply_markup.inline_keyboard[0][0].callback_data, 'sup:w', 'guest gets the write button');
+  assert.equal(greeting.reply_markup.keyboard[0][0].text, '✍️ Adminga yozish', 'guest gets the write button under the input');
+  assert.ok(greeting.reply_markup.resize_keyboard, 'keyboard sits under the input field');
 
   await handleUpdate(callback('sup:w', guest, guest));
   assert.ok(api.dryCalls('sendMessage').some((c) => /Xabaringizni shu chatga yozing/.test(c.params.text ?? '')));
