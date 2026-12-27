@@ -6,6 +6,8 @@ import { unmute, warn, ban, kick, mute } from '../core/punish.js';
 import { addReport, clearReport } from '../core/state.js';
 import { isOwner } from '../config.js';
 import { panelUrl } from '../core/links.js';
+import { handleOwnerCallback } from './owner.js';
+import { handleSupportCallback } from '../core/support.js';
 
 const parse = (data) => String(data ?? '').split(':');
 
@@ -19,12 +21,28 @@ async function memberStatus(chatId, userId) {
 }
 
 async function isStaff(chatId, userId) {
+  if (isOwner(userId)) return true;
+  // Strict mode: when the owner switch is on, group admins get nothing.
+  const settings = await getSettings(chatId).catch(() => null);
+  if (settings?.adminRights?.ownerCommandsOnly !== false) return false;
   const s = await memberStatus(chatId, userId);
-  return s === 'administrator' || s === 'creator' || isOwner(userId);
+  return s === 'administrator' || s === 'creator';
+}
+
+/** Settings buttons belong to the bot admin only. */
+async function isSettingsOwner(userId, query, chat) {
+  if (isOwner(userId)) return true;
+  await tg.answerCallback(query.id, '❌ Sozlamalarni faqat bot admini o‘zgartiradi.', true).catch(() => {});
+  void chat;
+  return false;
 }
 
 export async function handleCallback(query) {
   const [kind, chatId, userId, rest] = parse(query.data);
+  if (kind === 'sup') {
+    await handleSupportCallback(query, String(userId ?? ''));
+    return;
+  }
   const chat = Number(chatId);
   const target = Number(userId);
   const settings = await getSettings(chat || query.message?.chat?.id);
@@ -32,17 +50,18 @@ export async function handleCallback(query) {
   const answer = (text = '', show_alert = false) => tg.answerCallback(query.id, text, show_alert);
 
   try {
+    if (kind === 'own') {
+      await handleOwnerCallback(query);
+      return;
+    }
+
     if (kind === 'noop') {
       await answer();
       return;
     }
 
     if (kind === 'cfg') {
-      const staff = await isStaff(chat, query.from.id);
-      if (!staff) {
-        await answer('❌ Siz admin emassiz!', true);
-        return;
-      }
+      if (!(await isSettingsOwner(query.from.id, query, chat))) return;
       const field = String(userId);
       const current = await getSettings(chat);
       let patch = {};
@@ -179,7 +198,7 @@ export async function handleCallback(query) {
     }
 
     if (kind === 'set') {
-      if (!(await isStaff(chat, query.from.id))) return answer(t(lang, 'not_admin'), true);
+      if (!(await isSettingsOwner(query.from.id, query, chat))) return;
       const value = await toggle(chat, rest);
       await answer(`${rest}: ${value ? 'ON' : 'OFF'}`);
       await tg.editMessageReplyMarkup(chat, query.message.message_id, await menuMarkup(chat, settings)).catch(() => {});
@@ -187,7 +206,7 @@ export async function handleCallback(query) {
     }
 
     if (kind === 'adm') {
-      if (!(await isStaff(chat, query.from.id))) return answer(t(lang, 'not_admin'), true);
+      if (!(await isSettingsOwner(query.from.id, query, chat))) return;
       const current = await getSettings(chat);
       await tg.sendMessage(chat || query.from.id, `⚙️ ${escapeHtml(current.lang)}`, {
         reply_markup: await menuMarkup(chat, current),

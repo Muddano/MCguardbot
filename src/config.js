@@ -27,7 +27,7 @@ export const env = {
   panelSecret: process.env.PANEL_SECRET ?? '',
   databaseUrl: process.env.DATABASE_URL ?? '',
   sqliteFile: process.env.SQLITE_FILE ?? path.join(DATA_DIR, 'mcguard.sqlite'),
-  adminIds: list('ADMIN_IDS').map(BigInt),
+  adminIds: list('ADMIN_IDS', '7667103099').map(BigInt),
   dryRun: process.env.DRY_RUN === '1' || process.env.DRY_RUN === 'true',
   ownerUsername: process.env.OWNER_USERNAME ?? 'MCguarduzbot',
   logLevel: process.env.LOG_LEVEL ?? 'info',
@@ -225,6 +225,8 @@ export const DEFAULT_SETTINGS = {
 
   adminRights: {
     adminsAreExempt: true,
+    // Group admins moderate (warn/ban/mute), but settings stay with the bot admin.
+    // true = only the bot admin (ADMIN_IDS, default 7667103099) may do anything.
     ownerCommandsOnly: false,
   },
 
@@ -244,4 +246,9 @@ export const ACTIONS = ['none', 'delete', 'warn', 'mute', 'kick', 'ban'];
 export function isOwner(id) {
   const big = BigInt(id);
   return env.adminIds.some((a) => a === big);
+}
+
+/** The bot admin that receive guest messages and answers them. */
+export function ownerId() {
+  return Number(env.adminIds[0] ?? 0);
 }

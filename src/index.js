@@ -18,7 +18,11 @@ const COMMANDS = [
   { command: 'info', description: 'Foydalanuvchi haqida / user info' },
   { command: 'report', description: 'Shikoyat / report' },
   { command: 'filter', description: 'Maxsus so‘zlar / custom words' },
+  { command: 'links', description: 'Havola filtri / link filter' },
   { command: 'lang', description: 'Til / language' },
+  { command: 'admin', description: 'Admin panel — guruhlar va havolalar' },
+  { command: 'link', description: 'Guruh taklif havolasi' },
+  { command: 'send', description: 'Xabar yuborish — foydalanuvchi yoki guruh' },
 ];
 
 /** Telegram's API is occasionally unreachable for a second right at boot. */

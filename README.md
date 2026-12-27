@@ -51,6 +51,54 @@ Agar shu 2-qadam bo'lmasa — **bot hech qanday xabarni ko'rmaydi, filtr ishlama
 4. Guruhda `!settings` yozing — bot panel havolasini qaytaradi. Chorani faqat guruh adminlari va bot egasi (`ADMIN_IDS`) qila oladi.
 5. Guruhda birinchi marta yozilgan xabar botga ko'rinadimi tekshiring: sinov uchun haqorat yozib ko'ring → xabar o'chib, `⚠ 1/3 ogohlantirish` chiqishi kerak.
 
+## 3.1. Admin panel — faqat bot admini uchun
+
+Bot sozlamalarini faqat `ADMIN_IDS` egasi boshqaradi (standart: `7667103099`).
+Guruh adminlari moderatsiya qiladi: `/warn /mute /ban /kick /unban /unmute /purge /info /report` — guruh avvalgidek ishlaydi.
+Filtr va sozlama buyruqlari (`/profanity /links /antiflood /filter /warnlimit /settings` va hokazo) faqat bot admini uchun.
+Hammasini faqat bot adminiga berish: `/admins on` emas, paneldagi `adminRights.ownerCommandsOnly: true` ni yoqing.
+
+Shaxsiy chatda (botga shaxsiy yozing):
+
+| Buyruq | Vazifasi |
+|---|---|
+| `/admin` | Bot ulangan guruhlar ro'yxati (tugmalar bilan) |
+| `/link <id yoki @username>` | Guruhga taklif havolasi — yopiq (maxfiy) guruh uchun ham |
+| `/newlink <...>` | Havolani bekor qilib, yangisini beradi |
+| `/revokelink <...>` | Havolani bekor qiladi |
+| `/send` | Xabar yuborish: foydalanuvchilar, guruhlar yoki hammaga |
+| `/btn` | Tugmalar qo'shish oynasi (qatorlar bilan) |
+| `/stats` | Guruhlar, a'zolar, banlar, ogohlantirishlar soni |
+| `/leave <id>` | Bot guruhdan chiqadi |
+
+Guruh nomini bosib: 🔗 havola olish, ♻️ yangi havola, 🗑 havolalarni bekor qilish, 🌐 veb-panel, 🚪 botni chiqarish.
+Havola chiqishi uchun bot guruhda **admin** bo'lishi va **Foydalanuvchilarni taklif qilish** huquqi bo'lishi kerak. Yopiq guruhda bot a'zo bo'lsa, havolani o'zi yaratadi.
+
+### Xabar yuborish (broadcast)
+
+`/send` → kimga: **👥 Foydalanuvchilar**, **💬 Guruhlar** yoki **🌐 Hammaga** → keyin xabarni yuboring.
+Xabar avval sizga ko'rsatiladi (ko'rish oynasi), keyin **✅ Yuborish** bilan tarqatiladi.
+
+* Formatlash: `**qalin**`, `__kursiv__`, `~~chizilgan~~`, `||yashirin||`, `` `kod` ``. HTML ham ishlaydi: `<b>matn</b>`. Telegram oynasidagi qalin/kursiv ham saqlanadi.
+* Rasm, video yoki fayl ham yuboriladi — ular o'zgartirilmasdan ko'chiriladi.
+* Tugmalar: panelda **🧩 Tugmalar qo'shish** yoki `/btn`. Keyin tugmalarni qatorlar bilan yuboring:
+  * **yangi qator = yangi tugma**;
+  * bir qatorda bir nechta tugma — `|` bilan ajratiladi;
+  * har bir tugma `Matn — havola`, oxirida rang: `yashil`, `ko'k` yoki `qizil`.
+
+  ```
+  ✨ Reklama — @reklamag — yashil
+  Kanal — @postbotfeed | Yordam — t.me/postbot?start=help
+  Adminga yozish
+  ```
+
+* **✍️ Adminga yozish** tugmasi har bir xabarga avtomatik qo'shiladi. O'chirish: panelda `✍️ Admin tugmasi`.
+* Bu yo'riqnoma va panel faqat adminning shaxsiy chatida ko'rinadi — foydalanuvchilarga xabar bilan birga ketmaydi.
+
+Odam tugmani bossa va savolini yozsa, xabar sizga keladi. Siz shu xabarga **reply** qilsangiz, javob o'sha odamga boradi.
+
+Havola filtri barcha ko'rinishlarni o'chiradi: `https://`, `http://`, `t.me`, `@username`, yalang'och domen (`misol.uz`), `tg://`, `t[.]me` / `t . me` hiylalari, yashirin `text_link` havolalar. Ruxsat berish: `/links whitelist add t.me/MCguarduzbot`.
+
 ## 4. Kanalga majburiy obuna
 
 1. Kanalingizni oching → **Administrators** → `@MCguarduzbot` ni admin qiling (kanalda ham xabar yubora olishi kerak).

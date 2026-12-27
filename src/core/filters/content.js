@@ -1,4 +1,12 @@
-const URL_RE = /\b(?:https?:\/\/|ftp:\/\/|www\.)[^\s<>"')\]]+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|me|cc|ru|uz|tk|ml|ga|gq|cf|xyz|top|online|site|shop|store|live|fun|pw|su|info|biz|click|link|vip|pro|club|space|website|tech|world|news|tv|gg|gg\.la|to|is|im|fm|sx|st|ly|gl|sh|bi|dz|ag|am|ws|mo|nu|co|kd|lb|tl|uyt)\b(?:\/[^\s<>"')\]]*)?/gi;
+// TLDs checked for a scheme-less host ("misol.uz", "t.me/x"). Keep the common
+// ones only: an unknown suffix would turn "salom.Qanday" into a false link.
+const TLD_LIST = 'com|net|org|io|me|cc|ru|uz|tk|ml|ga|gq|cf|xyz|top|online|site|shop|store|live|fun|pw|su|info|biz|click|link|vip|pro|club|space|website|tech|world|news|tv|gg|to|is|im|fm|sx|st|ly|gl|sh|bi|dz|ag|am|ws|mo|nu|co|kd|lb|tl|uyt|by|kz|tj|kg|az|ge|md|ua|pl|de|uk|fr|it|es|nl|se|no|fi|dk|cz|sk|hu|ro|bg|gr|tr|ir|iq|cn|jp|kr|in|pk|sa|ae|id|my|th|vn|ph|sg|au|ca|us|mx|br|ar|cl|pe|za|ng|ke|eg|ma|one|page|cloud|host|press|wiki|zone|life|today|email|group|chat|bot|sbs|app|dev|art|blog|design|digital|media|money|network|solutions|services|systems|company|agency|academy|school|education|finance|capital|market|markets|crypto|exchange|games|gaming|software|studio|tools|zone|run|now|cc|tv';
+
+const SCHEME_URL_RE = /\b(?:https?|ftps?|hxxps?|wss?)\s*:\s*\/\s*\/[^\s<>"')]+/gi;
+const DEEP_LINK_RE = /\b(?:tg|telegram)\s*:\s*\/\s*\/[^\s<>"')]+/gi;
+const HOST_RE = new RegExp(`\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${TLD_LIST})\\b(?:[/:?#][^\\s<>"')]*)?`, 'gi');
+const IP_RE = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d{2,5})?\b/g;
+const BARE_PROTO_RE = /\b(?:https?|ftp)\s*:\s*\/\s*\//i;
 
 const TME_INVITE = /(?:t(?:elegram)?\.me|[tg]\.ly|telegram\.dog)\/(?:\+|invite\/|joinchat\/)([a-z0-9_-]+)/gi;
 const TME_ANY = /(?:t(?:elegram)?\.me)\/([a-z0-9_+/]{3,})/gi;
@@ -19,26 +27,71 @@ const SCAM_HINTS = [
   'telegram-premium-sale', 'puls 24', 'kassa', 'polu', 'uzum-market',
 ];
 
-export function extractDomains(text) {
-  const out = new Set();
-  for (const m of String(text ?? '').matchAll(URL_RE)) {
-    let raw = m[0].replace(/^[a-z]+:\/\//i, '').replace(/^www\./i, '');
-    raw = raw.split(/[\/?#]/)[0].toLowerCase();
-    if (raw.includes('.')) out.add(raw);
+/**
+ * Repairs the usual disguises: t[.]me, t(dot)me, hxxp://, “t 。me”,
+ * “t . me”, “https : //”. Everything the filter sees afterwards is plain.
+ */
+export function deobfuscate(text) {
+  let s = String(text ?? '');
+  s = s.replace(/[[({<]\s*(?:\.|dot|nuqta|noqta|точка|тчк)\s*[\])}>]/gi, '.');
+  s = s.replace(/[。．｡﹒]/g, '.');
+  s = s.replace(/\bhxxps?\b/gi, 'http');
+  s = s.replace(/\b(?:httpx|htxp)\b/gi, 'http');
+  s = s.replace(/(?<=[a-z0-9])\s*\.\s*(?=[a-z0-9])/gi, '.');
+  s = s.replace(/\s*:\s*\/\s*\/\s*/g, '://');
+  return s;
+}
+
+/**
+ * Every link form in one pass: scheme URLs, t.me and other bare hosts, deep
+ * links (tg://), IP addresses, and a lone "https://" with no host at all.
+ * @returns {{urls: string[], domains: string[]}}
+ */
+export function scanLinks(text) {
+  const s = deobfuscate(text);
+  const urls = new Set();
+  for (const re of [SCHEME_URL_RE, DEEP_LINK_RE, HOST_RE, IP_RE]) {
+    for (const m of s.matchAll(re)) {
+      const value = m[0].trim().replace(/[.,;:!]+$/, '');
+      if (value) urls.add(value);
+    }
   }
-  return [...out];
+  if (BARE_PROTO_RE.test(s)) urls.add('scheme-without-host');
+
+  const domains = new Set();
+  for (const raw of urls) {
+    if (raw === 'scheme-without-host') continue;
+    const host = String(raw)
+      .replace(/^[a-z-]+:\/\//i, '')
+      .split(/[/?#]/)[0]
+      .split(':')[0]
+      .replace(/^www\./i, '')
+      .toLowerCase();
+    if (host.includes('.') && /[a-z]/.test(host)) domains.add(host);
+  }
+  return { urls: [...urls], domains: [...domains] };
+}
+
+export function extractDomains(text) {
+  return scanLinks(text).domains;
+}
+
+export function extractUrls(text) {
+  return scanLinks(text).urls;
 }
 
 export function hasLink(text) {
-  return extractDomains(text).length > 0;
+  return scanLinks(text).urls.length > 0;
 }
 
 export function extractInviteLinks(text) {
-  return [...String(text ?? '').matchAll(TME_INVITE)].map((m) => m[1]);
+  const s = deobfuscate(text);
+  return [...s.matchAll(TME_INVITE)].map((m) => m[1]);
 }
 
 export function extractTmePaths(text) {
-  return [...String(text ?? '').matchAll(TME_ANY)].map((m) => m[1]);
+  const s = deobfuscate(text);
+  return [...s.matchAll(TME_ANY)].map((m) => m[1]);
 }
 
 export function extractMentions(text) {

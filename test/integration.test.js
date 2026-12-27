@@ -15,7 +15,7 @@ process.env.SQLITE_FILE = dbFile;
 const { initDb, db } = await import('../src/core/db.js');
 const { handleUpdate } = await import('../src/core/router.js');
 const { patchSettings, getSettings, clearCache } = await import('../src/core/settings.js');
-const { lockUser } = await import('../src/core/rules.js');
+const { lockUser, listRules } = await import('../src/core/rules.js');
 const api = await import('../src/telegram/api.js');
 const moderation = await import('../src/core/moderation.js');
 const state = await import('../src/core/state.js');
@@ -87,6 +87,9 @@ test.beforeEach(async () => {
   await db().run('DELETE FROM filters');
   await db().run('DELETE FROM chats');
   await db().run('DELETE FROM chat_admins');
+  await db().run('DELETE FROM users');
+  await db().run('DELETE FROM support');
+  await db().run('DELETE FROM kv');
   await clearCache();
 });
 
@@ -308,6 +311,26 @@ test('non-moderator commands are refused', async () => {
   api.tg.getChatMember = realGetChatMember;
 });
 
+test('bot in-chat settings commands work for moderator', async () => {
+  await handleUpdate(groupMessage(OWNER, '/warnlimit 5'));
+  let s = await getSettings(GROUP);
+  assert.equal(s.warns?.limit, 5, 'warn limit updated via command');
+
+  await handleUpdate(groupMessage(OWNER, '/profanity delete'));
+  s = await getSettings(GROUP);
+  assert.equal(s.profanity?.action, 'delete', 'profanity action updated via command');
+
+  await handleUpdate(groupMessage(OWNER, '/filter add testbadword ban'));
+  const rules = await listRules(GROUP);
+  const found = rules.find((r) => r.pattern === 'testbadword');
+  assert.ok(found, 'rule added via in-chat command');
+  assert.equal(found.action, 'ban');
+
+  await handleUpdate(groupMessage(OWNER, '/filter del testbadword'));
+  const rulesAfter = await listRules(GROUP);
+  assert.ok(!rulesAfter.some((r) => r.pattern === 'testbadword'), 'rule removed via in-chat command');
+});
+
 test('duplicate webhook updates are ignored', async () => {
   const update = groupMessage(900150, 'qonxuy');
   await handleUpdate(update);
@@ -436,6 +459,152 @@ test('web panel: auth, settings save, rules, preview and actions over HTTP', asy
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+function privateMessage(from, text, extra = {}) {
+  seq += 1;
+  return {
+    update_id: seq,
+    message: {
+      message_id: seq,
+      date: Math.floor(Date.now() / 1000),
+      chat: { id: from, type: 'private' },
+      from: user(from),
+      text,
+      ...extra,
+    },
+  };
+}
+
+function callback(data, from, chatId, messageId = 1) {
+  seq += 1;
+  return {
+    update_id: seq,
+    callback_query: { id: `cb${seq}`, data, from: user(from), message: { message_id: messageId, chat: { id: chatId } } },
+  };
+}
+
+test('group admin moderates but cannot change settings', async () => {
+  const realGetChatMember = api.tg.getChatMember;
+  api.tg.getChatMember = async (chatId, userId) => ({
+    status: String(chatId) === String(GROUP) && Number(userId) === 700 ? 'administrator' : 'member',
+    user: { id: Number(userId), first_name: `User${userId}` },
+  });
+  try {
+    const target = 900160;
+    await handleUpdate(groupMessage(700, `/warn ${target} haqorat`));
+    assert.equal((await warnsOf(target)).length, 1, 'group admin may warn');
+
+    await handleUpdate(groupMessage(700, '/warnlimit 9'));
+    const s = await getSettings(GROUP);
+    assert.equal(s.warns?.limit, 3, 'group admin cannot change the warn limit');
+    assert.ok(
+      api.dryCalls('sendMessage').some((c) => /faqat bot admini/.test(c.params.text ?? '')),
+      'group admin gets the settings refusal',
+    );
+  } finally {
+    api.tg.getChatMember = realGetChatMember;
+  }
+});
+
+test('guest writes to the admin through the button, admin answers with a reply', async () => {
+  const guest = 900170;
+  await handleUpdate(privateMessage(guest, '/start'));
+  const greeting = lastOf('sendMessage');
+  assert.equal(greeting.chat_id, guest);
+  assert.equal(greeting.reply_markup.inline_keyboard[0][0].callback_data, 'sup:w', 'guest gets the write button');
+
+  await handleUpdate(callback('sup:w', guest, guest));
+  assert.ok(api.dryCalls('sendMessage').some((c) => /Xabaringizni shu chatga yozing/.test(c.params.text ?? '')));
+
+  api.resetDryCalls();
+  await handleUpdate(privateMessage(guest, 'Salom, savolim bor'));
+  const toOwner = api.dryCalls('copyMessage').at(-1)?.params ?? {};
+  assert.equal(String(toOwner.chat_id), String(OWNER), 'guest message copied to the admin');
+  assert.ok(api.dryCalls('sendMessage').some((c) => /Yangi xabar/.test(c.params.text ?? '')));
+
+  const row = await db().get('SELECT message_id FROM support WHERE owner_chat = ? AND user_id = ?', [String(OWNER), String(guest)]);
+  assert.ok(row, 'support mapping stored');
+
+  api.resetDryCalls();
+  await handleUpdate(privateMessage(OWNER, 'Javob: ha, eslayman', { reply_to_message: { message_id: Number(row.message_id) } }));
+  const back = api.dryCalls('copyMessage').at(-1)?.params ?? {};
+  assert.equal(back.chat_id, guest, 'admin reply reaches the guest');
+});
+
+test('broadcast composer sends formatted text with buttons to users', async () => {
+  const recipient = 900180;
+  await db().run('INSERT INTO users (user_id, username, first_name, lang, last_seen) VALUES (?, ?, ?, ?, ?)', [
+    String(recipient),
+    'guest_user',
+    'Guest',
+    'uz',
+    Math.floor(Date.now() / 1000),
+  ]);
+
+  await handleUpdate(privateMessage(OWNER, '/send'));
+  assert.ok(api.dryCalls('sendMessage').some((c) => /Kimga yuboramiz/.test(c.params.text ?? '')), 'target menu shown');
+
+  api.resetDryCalls();
+  await handleUpdate(callback('own:bc:u', OWNER, OWNER));
+  const texts = [...api.dryCalls('sendMessage'), ...api.dryCalls('editMessageText')].map((c) => c.params.text ?? '');
+  assert.ok(texts.some((x) => /Endi xabarni yuboring/.test(x)), 'content prompt shown');
+
+  await handleUpdate(privateMessage(OWNER, 'Salom bu bot sizga yodimi?\n**Ha** yoki **yo‘q**'));
+  const preview = api.dryCalls('sendMessage').filter((c) => c.params.chat_id === OWNER).at(-2);
+  assert.match(preview.params.text, /<b>Ha<\/b>/, 'markup becomes HTML');
+  assert.equal(preview.params.reply_markup.inline_keyboard.at(-1)[0].callback_data, 'sup:w', 'admin button present');
+
+  await handleUpdate(privateMessage(OWNER, '/btn Yo‘q — yoq.uz'));
+
+  api.resetDryCalls();
+  await handleUpdate(callback('own:bc:go', OWNER, OWNER));
+  const sent = api.dryCalls('sendMessage').find((c) => c.params.chat_id === recipient);
+  assert.ok(sent, 'the user received the broadcast');
+  assert.match(sent.params.text, /Salom bu bot sizga yodimi\?/);
+  const rows = sent.params.reply_markup.inline_keyboard;
+  assert.equal(rows[0][0].text, 'Yo‘q');
+  assert.equal(rows[0][0].url, 'https://yoq.uz');
+  assert.equal(rows.at(-1)[0].callback_data, 'sup:w');
+});
+
+test('button block: line = row, | splits the row, colors become styles', async () => {
+  const recipient = 900190;
+  await db().run('INSERT INTO users (user_id, username, first_name, lang, last_seen) VALUES (?, ?, ?, ?, ?)', [
+    String(recipient),
+    'block_user',
+    'Block',
+    'uz',
+    Math.floor(Date.now() / 1000),
+  ]);
+
+  await handleUpdate(privateMessage(OWNER, '/send'));
+  await handleUpdate(callback('own:bc:u', OWNER, OWNER));
+  await handleUpdate(privateMessage(OWNER, 'Yangi xabar'));
+
+  api.resetDryCalls();
+  await handleUpdate(privateMessage(OWNER, '/btn'));
+  assert.ok(api.dryCalls('sendMessage').some((c) => /Yangi qator = yangi tugma/.test(c.params.text ?? '')), 'guide shown');
+
+  await handleUpdate(
+    privateMessage(
+      OWNER,
+      '✨ Reklama — @reklamag — yashil\nKanal — @postbotfeed | Yordam — t.me/postbot?start=help\nAdminga yozish',
+    ),
+  );
+
+  api.resetDryCalls();
+  await handleUpdate(callback('own:bc:go', OWNER, OWNER));
+  const sent = api.dryCalls('sendMessage').find((c) => c.params.chat_id === recipient);
+  assert.ok(sent, 'the user received the broadcast');
+  const rows = sent.params.reply_markup.inline_keyboard;
+  assert.equal(rows[0][0].text, '✨ Reklama');
+  assert.equal(rows[0][0].url, 'https://t.me/reklamag');
+  assert.equal(rows[0][0].style, 'success');
+  assert.equal(rows[1].length, 2, 'one line with | gives two buttons in one row');
+  assert.equal(rows[1][1].url, 'https://t.me/postbot?start=help');
+  assert.equal(rows[2][0].callback_data, 'sup:w', 'support button from the block');
+  assert.equal(rows.filter((r) => r.some((b) => b.callback_data === 'sup:w')).length, 1, 'no duplicate support button');
 });
 
 test.after(() => {

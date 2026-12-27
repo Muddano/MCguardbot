@@ -19,6 +19,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const DRY_READS = {
   getMe: () => ({ id: 1, is_bot: true, username: 'dryrun_bot', first_name: 'MC Guard' }),
   getChat: ({ chat_id }) => ({ id: chat_id, type: 'supergroup', title: 'Dry run group' }),
+  exportChatInviteLink: ({ chat_id }) => `https://t.me/+dry${String(chat_id).replace(/[^0-9]/g, '')}`,
+  createChatInviteLink: ({ chat_id }) => ({ invite_link: `https://t.me/+drynew${String(chat_id).replace(/[^0-9]/g, '')}` }),
   getChatMember: ({ user_id }) => ({ status: 'member', user: { id: user_id, is_bot: false, first_name: 'Dry' } }),
   getChatAdministrators: () => [],
   getChatMemberCount: () => 42,
@@ -185,7 +187,19 @@ export const tg = {
     call('demoteChatMember', { chat_id: asNumber(chat_id), user_id: asNumber(user_id) }),
 
   getChatMember: (chat_id, user_id) => call('getChatMember', { chat_id: asNumber(chat_id), user_id: asNumber(user_id) }),
-  getChat: (chat_id) => call('getChat', { chat_id: asNumber(chat_id) }),
+  getChat: (chat_id) => call('getChat', { chat_id: typeof chat_id === 'number' || /^-?\d+$/.test(String(chat_id)) ? asNumber(chat_id) : chat_id }),
+  getChatAdministrators: (chat_id) => call('getChatAdministrators', { chat_id: asNumber(chat_id) }),
+  exportChatInviteLink: (chat_id) => call('exportChatInviteLink', { chat_id: asNumber(chat_id) }),
+  createChatInviteLink: (chat_id, extra = {}) =>
+    call('createChatInviteLink', {
+      chat_id: asNumber(chat_id),
+      name: extra.name || undefined,
+      expire_date: extra.expire_date || undefined,
+      member_limit: extra.member_limit || undefined,
+      creates_join_request: extra.creates_join_request || undefined,
+    }),
+  revokeChatInviteLink: (chat_id, invite_link) =>
+    call('revokeChatInviteLink', { chat_id: asNumber(chat_id), invite_link }),
   getChatMemberCount: (chat_id) => call('getChatMemberCount', { chat_id: asNumber(chat_id) }),
   approveJoinRequest: (chat_id, user_id) => call('approveChatJoinRequest', { chat_id: asNumber(chat_id), user_id: asNumber(user_id) }),
   declineJoinRequest: (chat_id, user_id) => call('rejectChatJoinRequest', { chat_id: asNumber(chat_id), user_id: asNumber(user_id) }),

@@ -123,6 +123,22 @@ CREATE TABLE IF NOT EXISTS kv (
   k  TEXT PRIMARY KEY,
   v  TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS users (
+  user_id    TEXT PRIMARY KEY,
+  username   TEXT NOT NULL DEFAULT '',
+  first_name TEXT NOT NULL DEFAULT '',
+  lang       TEXT NOT NULL DEFAULT '',
+  last_seen  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS support (
+  owner_chat TEXT NOT NULL,
+  message_id INTEGER NOT NULL,
+  user_id    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (owner_chat, message_id)
+);
 `;
 
 let driver = null;

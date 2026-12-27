@@ -2,7 +2,7 @@ import { getSettings } from './settings.js';
 import { detect } from './filters/profanity.js';
 import {
   extractDomains, extractInviteLinks, extractMentions, hasLink, countEmojis,
-  capsRatio, scamScore,
+  capsRatio, scamScore, scanLinks,
 } from './filters/content.js';
 import { listRules } from './rules.js';
 import { bumpFlood, markMessageProcessed } from './state.js';
@@ -75,9 +75,50 @@ function forwardedFromId(message) {
   return '';
 }
 
-function linkWhitelisted(domains, whitelist = []) {
-  const rules = whitelist.map((w) => String(w).toLowerCase().replace(/^(https?:)?\/\//, '').replace(/^www\./, ''));
-  return domains.some((d) => rules.some((r) => d === r || d.endsWith(`.${r}`) || r.includes(d)));
+/** Links hidden behind an entity: text_link URL, or a masked "url" span. */
+function linkEntities(message) {
+  const out = [];
+  const src = String(message.text ?? message.caption ?? '');
+  const entities = [...(message.entities ?? []), ...(message.caption_entities ?? [])];
+  for (const e of entities) {
+    if (!e) continue;
+    if (e.type === 'text_link' && e.url) out.push(e.url);
+    else if (e.type === 'url') {
+      const piece = src.slice(e.offset, e.offset + e.length);
+      if (piece) out.push(piece);
+    }
+  }
+  return out;
+}
+
+function splitLink(raw) {
+  const flat = String(raw).toLowerCase().replace(/^(https?:)?\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+  const host = flat.split(/[/?#]/)[0];
+  return { host, path: flat.slice(host.length).replace(/^\/+/, '') };
+}
+
+/**
+ * True only when EVERY link in the message is whitelisted. A whitelist entry
+ * may carry a path ("t.me/MCguarduzbot"): then only that path passes, not the
+ * whole domain.
+ */
+function linkWhitelisted(urls, whitelist = []) {
+  if (!urls.length) return false;
+  const rules = whitelist
+    .map((w) => splitLink(w))
+    .filter((r) => r.host);
+  if (!rules.length) return false;
+  return urls.every((raw) => {
+    if (raw === 'scheme-without-host') return false;
+    const { host, path } = splitLink(raw);
+    if (!host.includes('.') && !host.startsWith('tg:')) return false;
+    return rules.some((rule) => {
+      const hostOk = host === rule.host || host.endsWith(`.${rule.host}`);
+      if (!hostOk) return false;
+      if (!rule.path) return true;
+      return path === rule.path || path.startsWith(`${rule.path}/`);
+    });
+  });
 }
 
 async function memberStatus(chatId, userId) {
@@ -172,9 +213,11 @@ export async function evaluate(message, settings, { skipFlood = false, skipGate 
     }
   }
 
-  // 2. links
-  if (settings.links?.on && domains.length && !linkWhitelisted(domains, settings.links.whitelist)) {
-    push('links', settings.links, { detail: domains.join(' ') });
+  // 2. links — every form: https://, t.me/..., bare domain, tg://, t[.]me,
+  // "https://" with no host, and links hidden in message entities.
+  const linkScan = scanLinks([text, ...linkEntities(message)].join('\n'));
+  if (settings.links?.on && linkScan.urls.length && !linkWhitelisted(linkScan.urls, settings.links.whitelist)) {
+    push('links', settings.links, { detail: linkScan.domains.join(' ') || linkScan.urls.slice(0, 3).join(' ') });
   }
 
   // 3. ads: invite links and channel handles

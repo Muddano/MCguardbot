@@ -2,11 +2,42 @@ import { db } from '../core/db.js';
 import { getSettings, patchSettings } from '../core/settings.js';
 import { tg, escapeHtml } from './api.js';
 import { t } from '../core/i18n.js';
-import { pmMenu } from './keyboard.js';
 import { isOwner } from '../config.js';
 import { panelUrl } from '../core/links.js';
 import { getCaptcha, dropCaptchaRow, markVerified, makeCaptcha, saveCaptcha } from '../core/gate.js';
 import { unmute, mute } from '../core/punish.js';
+import { handleOwnerMessage, handleBroadcastContent, ownerMenu } from '../handlers/owner.js';
+import {
+  SUPPORT_BUTTON,
+  isWriting,
+  stopWriting,
+  forwardToOwner,
+  deliverAdminReply,
+  rememberUser,
+} from '../core/support.js';
+
+const GUEST_TEXT =
+  '👋 Salom! Bu bot guruhlarni boshqaradi.\n\n' +
+  'Savolingiz bo‘lsa, quyidagi tugmani bosing — xabaringiz adminga yetadi va javobini shu yerda olasiz.';
+
+async function handleGuest(message, lang) {
+  const chatId = message.chat.id;
+  const text = String(message.text ?? '').trim();
+  if (await isWriting(message.from.id)) {
+    if (/^\/(cancel|bekor)\b/i.test(text)) {
+      await stopWriting(message.from.id);
+      await tg.sendMessage(chatId, '❌ Bekor qilindi.');
+      return;
+    }
+    if (!/^\/(start|help)\b/i.test(text)) {
+      await forwardToOwner(message);
+      await tg.sendMessage(chatId, '✅ Xabaringiz adminga yuborildi. Javob shu chatga keladi.');
+      return;
+    }
+  }
+  await tg.sendMessage(chatId, GUEST_TEXT, { reply_markup: { inline_keyboard: [[SUPPORT_BUTTON]] } });
+  void lang;
+}
 
 export async function myChats(userId) {
   const rows = await db().all(
@@ -29,7 +60,7 @@ export async function handlePrivate(message) {
   const text = String(message.text ?? '');
 
   const pending = await db().all(
-    `SELECT chat_id, answer, expires_at FROM captcha WHERE user_id = ? ORDER BY expires_at DESC`,
+    'SELECT chat_id, answer, expires_at FROM captcha WHERE user_id = ? ORDER BY expires_at DESC',
     [String(message.from.id)],
   );
   if (pending.length) {
@@ -53,11 +84,35 @@ export async function handlePrivate(message) {
     return;
   }
 
-  if (/^\/(start|help)/.test(text)) {
-    const groups = await myChats(message.from.id);
-    await tg.sendMessage(chatId, `${t(lang, 'hello')}\n\n${t(lang, 'help_intro')}\n${panelUrl()}`, {
-      reply_markup: pmMenu({ groups, panelUrl: panelUrl(), lang }),
+  // Guests can only write to the admin. Everything else of the bot is the admin's.
+  if (!isOwner(message.from.id)) {
+    await rememberUser(message.from).catch(() => {});
+    await handleGuest(message, lang).catch((err) => console.error('guest', err?.message));
+    return;
+  }
+
+  await rememberUser(message.from).catch(() => {});
+
+  // The admin answers a guest by replying to the forwarded message.
+  if (message.reply_to_message && (await deliverAdminReply(message).catch(() => false))) return;
+
+  if (/^[/!][a-zA-Z]/.test(text.trim())) {
+    const handled = await handleOwnerMessage(message).catch((err) => {
+      console.error('owner command', err?.message);
+      return false;
     });
+    if (handled) return;
+  }
+
+  // A prepared broadcast takes the next message as its content.
+  const captured = await handleBroadcastContent(message).catch((err) => {
+    console.error('broadcast', err?.message);
+    return false;
+  });
+  if (captured) return;
+
+  if (!text.trim()) {
+    await tg.sendMessage(chatId, t(lang, 'unknown_command')).catch(() => {});
     return;
   }
 
@@ -74,6 +129,14 @@ export async function handlePrivate(message) {
   await tg.sendMessage(chatId, t(lang, 'unknown_command'));
 }
 
+/** Shown when the admin opens the panel from the group menu. */
+export async function sendOwnerMenu(chatId) {
+  const menu = await ownerMenu(0);
+  return tg.sendMessage(chatId, menu.text, {
+    reply_markup: menu.reply_markup,
+  });
+}
+
 export async function ensureGateMessage(chatId, user, settings) {
   const fresh = makeCaptcha(settings.captcha?.type ?? 'math');
   await saveCaptcha(chatId, user.id, fresh, settings.captcha?.timeoutSeconds ?? 120);
@@ -83,3 +146,7 @@ export async function ensureGateMessage(chatId, user, settings) {
     timeout: settings.captcha?.timeoutSeconds ?? 120,
   }));
 }
+
+export const helpUrl = (chatId = '') => panelUrl(chatId);
+export const htmlEscape = escapeHtml;
+export const getCaptchaRow = getCaptcha;

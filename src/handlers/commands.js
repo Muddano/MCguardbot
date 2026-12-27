@@ -49,15 +49,29 @@ async function staffStatus(chatId, userId) {
   }
 }
 
+/** These change how the bot works — only the bot admin may run them. */
+const SETTINGS_COMMANDS = new Set([
+  'profanity', 'haqorat', 'links', 'link', 'reklama', 'antiflood', 'flood', 'filter', 'word',
+  'warnlimit', 'limit', 'mutetime', 'mutemuddati', 'bantime', 'banmuddati', 'admins', 'adminlar',
+  'settings', 'panel', 'sozlamalar', 'lang', 'on', 'setrules',
+]);
+
 export async function isModerator(message) {
-  const status = await staffStatus(message.chat.id, message.from?.id ?? 0);
-  if (status === 'creator' || status === 'administrator') return { ok: true, owner: status === 'creator' };
-  if (isOwner(message.from?.id)) return { ok: true, owner: true };
+  const userId = message.from?.id ?? 0;
+  // The bot admin always has full rights.
+  if (isOwner(userId)) return { ok: true, owner: true, botOwner: true };
+  // Strict mode (default): nobody else may drive the bot, not even group admins.
+  const settings = await getSettings(message.chat.id).catch(() => null);
+  if (settings?.adminRights?.ownerCommandsOnly !== false) return { ok: false, status: 'member' };
+  const status = await staffStatus(message.chat.id, userId);
+  if (status === 'creator' || status === 'administrator') {
+    return { ok: true, owner: status === 'creator', botOwner: false };
+  }
   const row = await db().get('SELECT perms FROM chat_admins WHERE chat_id = ? AND user_id = ?', [
     String(message.chat.id),
-    String(message.from?.id ?? 0),
+    String(userId),
   ]);
-  if (row) return { ok: true, owner: false, panel: true };
+  if (row) return { ok: true, owner: false, panel: true, botOwner: false };
   return { ok: false, status };
 }
 
@@ -109,12 +123,17 @@ export async function handleCommand(message) {
   const settings = await getSettings(chatId);
   const lang = settings.lang;
   const { cmd, args } = parsed;
+  const mod = await isModerator(message);
 
   if (['help', 'start'].includes(cmd)) {
+    if (!mod.ok) return true;
     await tg.sendMessage(
       chatId,
       `${t(lang, 'hello')}\n${t(lang, 'help_intro')}\n\n` +
-        '/warn /mute /ban /kick /unban /unmute /info /rules /settings /filter /report',
+        '<b>Moderatsiya:</b> /warn /mute /ban /kick /unban /unmute /purge /info\n' +
+        '<b>Filtrlar:</b> /profanity /links /antiflood /filter /warnlimit /mutetime /bantime\n' +
+        '<b>Boshqa:</b> /rules /settings /report\n\n' +
+        '<b>Admin panel (shaxsiy chatda):</b> /admin, /link, /broadcast, /stats',
     );
     return true;
   }
@@ -125,6 +144,7 @@ export async function handleCommand(message) {
   }
 
   if (cmd === 'id' || cmd === 'info') {
+    if (!mod.ok) return true;
     const target = (await resolveTarget(message, args)) ?? message.from;
     const warns = await activeWarnCount(chatId, target.id);
     const status = await staffStatus(chatId, target.id);
@@ -174,8 +194,17 @@ export async function handleCommand(message) {
     return true;
   }
 
-  const mod = await isModerator(message);
   if (!mod.ok) return await deny(message).then(() => true);
+
+  // Group admins moderate; filter and settings commands stay with the bot admin.
+  if (!mod.botOwner && SETTINGS_COMMANDS.has(cmd)) {
+    await tg.sendMessage(
+      chatId,
+      '❌ Sozlamalarni faqat bot admini o‘zgartiradi.\n' +
+        'Siz moderatsiya buyruqlaridan foydalanasiz: /warn /mute /ban /kick /unmute /unban /purge /info /report',
+    );
+    return true;
+  }
 
   switch (cmd) {
     case 'warn': {
@@ -363,12 +392,23 @@ export async function handleCommand(message) {
     case 'links':
     case 'link':
     case 'reklama': {
-      const act = (args || '').toLowerCase().trim();
+      const parts = (args || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const act = parts[0] ?? '';
+      const wl = settings.links?.whitelist ?? [];
+      const wlText = wl.length ? wl.map((w) => `• <code>${escapeHtml(w)}</code>`).join('\n') : '— bo‘sh —';
+
       if (!act) {
         await tg.sendMessage(
           chatId,
-          `ℹ️ Havola va reklama filtri: <b>${settings.links?.on ? settings.links?.action : 'o‘chiq'}</b>\n\n` +
-            `Tanlang: <code>/links delete</code>, <code>/links warn</code>, <code>/links mute</code>, <code>/links ban</code>, <code>/links off</code>`,
+          `🔗 <b>Havola filtri:</b> ${settings.links?.on ? `yoqilgan (${settings.links?.action})` : 'o‘chiq'}\n\n` +
+            'Har qanday havola o‘chiriladi: <code>https://</code>, <code>http://</code>, <code>t.me</code>, ' +
+            '<code>@username</code>, yashirin havolalar, <code>t[.]me</code> kabi hiylalar.\n\n' +
+            '<b>Ruxsat etilgan (oq ro‘yxat):</b>\n' + `${wlText}\n\n` +
+            '<b>Buyruqlar:</b>\n' +
+            '• <code>/links delete|warn|mute|kick|ban</code> — jazo turi\n' +
+            '• <code>/links on</code> / <code>/links off</code> — yoqish/o‘chirish\n' +
+            '• <code>/links whitelist add t.me/MCguarduzbot</code> — ruxsat berish\n' +
+            '• <code>/links whitelist del t.me/MCguarduzbot</code> — ruxsatni olish',
         );
         return true;
       }
@@ -377,11 +417,46 @@ export async function handleCommand(message) {
         await tg.sendMessage(chatId, '✅ Havola va reklama filtri o‘chirildi ❌');
         return true;
       }
+      if (act === 'on') {
+        await patchSettings(chatId, { links: { on: true, delete: true }, ads: { on: true, delete: true } });
+        await tg.sendMessage(chatId, '✅ Havola va reklama filtri yoqildi 🛡');
+        return true;
+      }
       if (['delete', 'warn', 'mute', 'kick', 'ban'].includes(act)) {
         await patchSettings(chatId, { links: { on: true, action: act, delete: true }, ads: { on: true, action: act, delete: true } });
         await tg.sendMessage(chatId, `✅ Havola va reklama filtri: <b>${act}</b> ga o‘rnatildi!`);
         return true;
       }
+      if (['whitelist', 'white', 'oq', 'ruxsat'].includes(act)) {
+        const op = parts[1];
+        const raw = parts.slice(2).join('').replace(/^(https?:)?\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+        if (!['add', 'del', 'remove', 'qosh', 'ochir'].includes(op) || !raw) {
+          await tg.sendMessage(
+            chatId,
+            `ℹ️ Oq ro‘yxat:\n${wlText}\n\n` +
+              'Qo‘shish: <code>/links whitelist add t.me/MCguarduzbot</code>\n' +
+              'O‘chirish: <code>/links whitelist del t.me/MCguarduzbot</code>',
+          );
+          return true;
+        }
+        const exists = wl.some((w) => w.toLowerCase() === raw.toLowerCase());
+        if (['add', 'qosh'].includes(op)) {
+          if (exists) {
+            await tg.sendMessage(chatId, `ℹ️ <code>${escapeHtml(raw)}</code> allaqachon ro‘yxatda.`);
+            return true;
+          }
+          await patchSettings(chatId, { links: { whitelist: [...wl, raw] } });
+          await tg.sendMessage(chatId, `✅ Oq ro‘yxatga qo‘shildi: <code>${escapeHtml(raw)}</code>`);
+        } else {
+          await patchSettings(chatId, { links: { whitelist: wl.filter((w) => w.toLowerCase() !== raw.toLowerCase()) } });
+          await tg.sendMessage(chatId, `✅ Oq ro‘yxatdan o‘chirildi: <code>${escapeHtml(raw)}</code>`);
+        }
+        return true;
+      }
+      await tg.sendMessage(
+        chatId,
+        '❌ Noto‘g‘ri parametr. Tanlang: <code>delete</code>, <code>warn</code>, <code>mute</code>, <code>kick</code>, <code>ban</code>, <code>on</code>, <code>off</code>, <code>whitelist</code>',
+      );
       return true;
     }
     case 'antiflood':
