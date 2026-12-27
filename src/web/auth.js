@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { env, isOwner } from '../config.js';
 import { tg } from '../telegram/api.js';
 import { db } from '../core/db.js';
+import { hasPerm } from '../core/staff.js';
 
 const COOKIE = 'mcguard_session';
 const HMAC = crypto.createHmac ? env.panelSecret || 'change-me' : 'change-me';
@@ -81,6 +82,8 @@ export async function canManage(chatId, userId) {
   if (!userId) return false;
   const uStr = String(userId);
   if (uStr === '0' || isOwner(userId)) return true;
+  // A staff admin with the «all groups» right manages every group.
+  if (await hasPerm(userId, 'all_groups').catch(() => false)) return true;
   const status = await cachedStatus(chatId, userId);
   if (status === 'administrator' || status === 'creator' || status === 'owner') return true;
   const row = await db().get('SELECT user_id FROM chat_admins WHERE chat_id = ? AND user_id = ?', [
@@ -96,6 +99,7 @@ export async function canManage(chatId, userId) {
 export async function myManagedChats(userId) {
   const all = await db().all('SELECT chat_id, title, type, updated_at FROM chats WHERE type <> ? ORDER BY updated_at DESC', ['private']);
   if (isOwner(userId)) return all;
+  if (await hasPerm(userId, 'all_groups').catch(() => false)) return all;
   const out = [];
   for (const chat of all) {
     if (await canManage(chat.chat_id, userId)) out.push(chat);

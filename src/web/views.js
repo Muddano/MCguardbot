@@ -4,7 +4,7 @@ import { t } from '../core/i18n.js';
 import { panelUrl } from '../core/links.js';
 
 // Bump when public assets change so cached copies are bypassed immediately.
-const ASSET_V = '2';
+const ASSET_V = '3';
 
 export const esc = (v) =>
   String(v ?? '')
@@ -29,6 +29,15 @@ const tabLabel = (tab, lang) => {
 
 const LANG_INDEX = { uz: 1, ru: 2, en: 3 };
 
+const TAB_ICON = {
+  settings: '⚙️',
+  users: '👥',
+  warns: '⚠️',
+  filters: '📝',
+  logs: '📜',
+  test: '🧪',
+};
+
 const ACTION_ICON = {
   warn: '⚠',
   mute: '🔇',
@@ -48,7 +57,7 @@ export function layout({ title, body, user, lang = 'uz', active = '', chatId = '
     <a class="back" href="/">← ${esc(backLabel)}</a>
     <nav class="sidenav">${TABS.map(
       ([key]) =>
-        `<a class="${key === active ? 'on' : ''}" href="/g/${esc(chatId)}?tab=${key}">${esc(tabLabel(key, lang))}</a>`,
+        `<a class="${key === active ? 'on' : ''}" href="/g/${esc(chatId)}?tab=${key}"><span class="ic">${TAB_ICON[key] ?? '•'}</span>${esc(tabLabel(key, lang))}</a>`,
     ).join('')}</nav>
   </aside>
   <main class="content">${body}</main>
@@ -115,31 +124,53 @@ export function loginPage({ lang = 'uz', error = '', botUsername }) {
 }
 
 export function dashboardPage({ user, chats, lang, totals }) {
+  const onCount = chats.filter((c) => getIn(c, 'settings.enabled')).length;
+  const offCount = chats.length - onCount;
+  const L = (uz, ru, en) => (lang === 'ru' ? ru : lang === 'en' ? en : uz);
+
   const cards = chats.length
     ? chats
-        .map(
-          (c) => `
-      <a class="card chat" href="/g/${esc(c.chat_id)}">
-        <div class="chat-title">${esc(c.title || c.chat_id)}</div>
+        .map((c) => {
+          const on = getIn(c, 'settings.enabled');
+          const hits = Object.keys(c.violations || {}).length || 0;
+          return `
+      <a class="card chat" href="/g/${esc(c.chat_id)}" data-state="${on ? 'on' : 'off'}" data-name="${esc(
+            `${c.title || ''} ${c.chat_id} ${c.type || ''}`.toLowerCase(),
+          )}">
+        <div class="chat-top">
+          <div class="chat-title">${esc(c.title || c.chat_id)}</div>
+          <span class="pill ${on ? 'on' : 'off'}">${on ? '✅' : '⛔'} ${on ? L('Yoniq', 'Вкл', 'On') : L('O‘chiq', 'Выкл', 'Off')}</span>
+        </div>
         <div class="chat-meta">${esc(c.type)} · <code>${esc(c.chat_id)}</code></div>
-        <div class="chat-state">${getIn(c, 'settings.enabled') ? '✅' : '⛔'} ${esc(
-            Object.keys(c.violations || {}).length || 0,
-          )} ${lang === 'ru' ? 'нарушений' : lang === 'en' ? 'hits' : 'buzilish'}</div>
-      </a>`,
-        )
+        <div class="chat-state">${hits ? `⚠ ${hits} ${L('buzilish', 'нарушений', 'hits')}` : `✔ ${L('buzilish yo‘q', 'нарушений нет', 'no hits')}`}</div>
+      </a>`;
+        })
         .join('')
-    : `<p class="empty">${lang === 'ru' ? 'Групп пока нет. Добавьте бота админом.' : lang === 'en' ? 'No groups yet — add the bot as admin.' : "Guruhlar hali yo'q. Botni administrator qilib qo'shing."}</p>`;
+    : `<p class="empty">${L(
+        "Guruhlar hali yo'q. Botni administrator qilib qo'shing.",
+        'Групп пока нет. Добавьте бота админом.',
+        'No groups yet — add the bot as admin.',
+      )}</p>`;
 
   const body = `
 <div class="dashwrap">
   <div class="dashmain">
     <section class="stats">
-      <div><b>${totals.chats}</b><span>${lang === 'ru' ? 'групп' : lang === 'en' ? 'groups' : 'guruh'}</span></div>
-      <div><b>${totals.members}</b><span>${lang === 'ru' ? 'участников' : lang === 'en' ? 'members' : 'a’zo'}</span></div>
-      <div><b>${totals.warns}</b><span>${lang === 'ru' ? 'предупреждений' : lang === 'en' ? 'warnings' : 'ogohlantirish'}</span></div>
-      <div><b>${totals.bans}</b><span>${lang === 'ru' ? 'банов' : lang === 'en' ? 'bans' : 'ban'}</span></div>
+      <div><b>${totals.chats}</b><span>${L('guruh', 'групп', 'groups')}</span></div>
+      <div><b>${totals.members}</b><span>${L('a’zo', 'участников', 'members')}</span></div>
+      <div><b>${totals.warns}</b><span>${L('ogohlantirish', 'предупреждений', 'warnings')}</span></div>
+      <div><b>${totals.bans}</b><span>${L('ban', 'банов', 'bans')}</span></div>
     </section>
-    <section class="grid">${cards}</section>
+    ${chats.length ? `<div class="dashbar">
+      <input id="chat-search" type="search" placeholder="${L('Guruh nomi yoki ID bo‘yicha qidirish', 'Поиск по названию или ID', 'Search by name or ID')}" autocomplete="off">
+      <div class="chips" id="chat-filter">
+        <button type="button" class="chip on" data-filter="all">${L('Hammasi', 'Все', 'All')} <b>${chats.length}</b></button>
+        <button type="button" class="chip" data-filter="on">${L('Yoniq', 'Вкл', 'On')} <b>${onCount}</b></button>
+        <button type="button" class="chip" data-filter="off">${L('O‘chiq', 'Выкл', 'Off')} <b>${offCount}</b></button>
+      </div>
+    </div>` : ''}
+    <section class="grid" id="chat-cards">${cards}</section>
+    <p class="empty" id="no-hits" hidden>${L('Hech narsa topilmadi.', 'Ничего не найдено.', 'Nothing found.')}</p>
   </div>
   <div class="hero-art dash-art" aria-hidden="true">
     <div class="cube c1"></div><div class="cube c2"></div><div class="cube c3"></div>

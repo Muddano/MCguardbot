@@ -1,7 +1,25 @@
 import { db } from '../core/db.js';
-import { listChats, getSettings, forgetChat } from '../core/settings.js';
+import { getSettings, forgetChat } from '../core/settings.js';
 import { tg, escapeHtml } from '../telegram/api.js';
-import { isOwner } from '../config.js';
+import { isOwner, ownerId } from '../config.js';
+import {
+  PERMS,
+  DEFAULT_PERMS,
+  listStaff,
+  getStaff,
+  isBotStaff,
+  permsOf,
+  hasPerm,
+  addStaff,
+  removeStaff,
+  togglePerm,
+  canManageGroup,
+  myGroups,
+  broadcastTargets,
+  startAddAdmin,
+  stopAddAdmin,
+  isAddingAdmin,
+} from '../core/staff.js';
 import { panelUrl } from '../core/links.js';
 import { getInviteLink, resetInviteLink, revokeAllLinks } from '../core/invite.js';
 import {
@@ -20,9 +38,8 @@ const PAGE = 8;
 
 export const isBotAdmin = (id) => isOwner(id);
 
-async function groupList() {
-  const rows = await listChats();
-  return rows.filter((c) => c.type !== 'private');
+async function groupList(userId = ownerId()) {
+  return myGroups(userId);
 }
 
 async function titleOf(chatId) {
@@ -36,8 +53,8 @@ function pager(list, page) {
   return { p, pages, slice: list.slice(p * PAGE, p * PAGE + PAGE) };
 }
 
-export async function ownerMenu(page = 0) {
-  const list = await groupList();
+export async function ownerMenu(page = 0, userId = ownerId()) {
+  const list = await groupList(userId);
   const { p, pages, slice } = pager(list, page);
   const rows = slice.map((c) => [
     { text: `💬 ${c.title || c.chat_id}`, callback_data: `own:g:${c.chat_id}` },
@@ -49,8 +66,25 @@ export async function ownerMenu(page = 0) {
     if (p < pages - 1) nav.push({ text: '➡️', callback_data: `own:m:${p + 1}` });
     rows.push(nav);
   }
-  rows.push([{ text: '📨 Xabar yuborish', callback_data: 'own:bc:start' }]);
-  rows.push([{ text: '📊 Statistika', callback_data: 'own:stats' }]);
+  const canSend = (await broadcastTargets(userId)).length > 0;
+  if (canSend) rows.push([{ text: '📨 Xabar yuborish', callback_data: 'own:bc:start' }]);
+  if (await hasPerm(userId, 'stats')) rows.push([{ text: '📊 Statistika', callback_data: 'own:stats' }]);
+  if (isOwner(userId)) rows.push([{ text: '👥 Adminlar va ruxsatlar', callback_data: 'own:st' }]);
+
+  if (!isOwner(userId)) {
+    const mine = await permsOf(userId);
+    const text = [
+      '🛡 <b>Admin panel</b>',
+      '',
+      'Sizning ruxsatlaringiz:',
+      ...PERMS.filter((p) => mine.includes(p.key)).map((p) => `• ${p.label}`),
+      '',
+      `💬 Guruhlar: <b>${list.length}</b> ta`,
+      'Guruhni tanlang yoki <code>/link &lt;id yoki @username&gt;</code>',
+    ].join('\n');
+    return { text, reply_markup: { inline_keyboard: rows } };
+  }
+
   const text = [
     '👑 <b>Admin panel</b>',
     '',
@@ -78,8 +112,14 @@ export async function ownerMenu(page = 0) {
   return { text, reply_markup: { inline_keyboard: rows } };
 }
 
-export async function groupCard(chatId) {
+export async function groupCard(chatId, userId = ownerId()) {
   const id = String(chatId);
+  if (!(await canManageGroup(userId, id))) {
+    return {
+      text: '❌ Bu guruhni boshqarish sizga ruxsat etilmagan.',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Orqaga', callback_data: 'own:m:0' }]] },
+    };
+  }
   const row = await db().get('SELECT title, type FROM chats WHERE chat_id = ?', [id]);
   let members = 0;
   try {
@@ -164,10 +204,10 @@ export async function statsMessage() {
   };
 }
 
-function leaveConfirm(chatId) {
+async function leaveConfirm(chatId) {
   const id = String(chatId);
   return {
-    text: `🚪 <b>${escapeHtml(id)}</b> guruhidan chiqishni tasdiqlaysizmi?`,
+    text: `🚪 Bot <b>${escapeHtml(await titleOf(id))}</b> guruhidan chiqsinmi?`,
     reply_markup: {
       inline_keyboard: [
         [
@@ -209,19 +249,27 @@ const contentPrompt = (target) =>
 
 export async function broadcastPanel(owner) {
   const state = await getBroadcast(owner);
-  if (!state || !state.target) {
+  const targets = await broadcastTargets(owner);
+  if (!targets.length) {
+    return {
+      text: '❌ Sizda xabar yuborish ruxsati yo‘q.',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Orqaga', callback_data: 'own:m:0' }]] },
+    };
+  }
+  if (!state || !state.target || !targets.includes(state.target)) {
+    const pick = { users: '👥 Foydalanuvchilar', groups: '💬 Guruhlar', all: '🌐 Hammaga' };
+    const kb = [];
+    const sides = targets.filter((t) => t !== 'all');
+    if (sides.length) {
+      kb.push(
+        sides.map((t) => ({ text: pick[t], callback_data: `own:bc:${t === 'users' ? 'u' : 'g'}` })),
+      );
+    }
+    if (targets.includes('all')) kb.push([{ text: '🌐 Hammaga', callback_data: 'own:bc:a' }]);
+    kb.push([{ text: '⬅️ Orqaga', callback_data: 'own:m:0' }]);
     return {
       text: '📨 <b>Xabar yuborish</b>\n\nKimga yuboramiz?',
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '👥 Foydalanuvchilar', callback_data: 'own:bc:u' },
-            { text: '💬 Guruhlar', callback_data: 'own:bc:g' },
-          ],
-          [{ text: '🌐 Hammaga', callback_data: 'own:bc:a' }],
-          [{ text: '⬅️ Orqaga', callback_data: 'own:m:0' }],
-        ],
-      },
+      reply_markup: { inline_keyboard: kb },
     };
   }
   if (state.stage !== 'ready') {
@@ -327,6 +375,94 @@ export async function handleBroadcastContent(message) {
   return true;
 }
 
+export const ADD_ADMIN_TEXT =
+  '➕ <b>Yangi admin</b>\n\n' +
+  'Yangi adminning Telegram ID raqamini yuboring.\n' +
+  'Yoki uning xabarini shu chatga forward qiling.\n\n' +
+  'Keyin unga kerakli ruxsatlarni tanlaysiz.\n' +
+  'Bekor qilish: /cancel';
+
+/** List of staff admins; only the owner sees this panel. */
+export async function staffPanel() {
+  const list = await listStaff();
+  const rows = list.map((s) => [
+    { text: `👤 ${s.name || s.user_id}`, callback_data: `own:sa:${s.user_id}` },
+  ]);
+  return {
+    text: [
+      '👥 <b>Adminlar va ruxsatlar</b>',
+      '',
+      'Siz bosh adminsiz — barcha huquqlar sizda.',
+      'Yangi admin qo‘shish uchun quyidagi tugmani bosing.',
+      'Har bir adminning ruxsatini uning kartasida yoqib-o‘chirasiz.',
+      '',
+      `Adminlar: <b>${list.length}</b> ta`,
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '➕ Admin qo‘shish', callback_data: 'own:sx' }],
+        ...rows,
+        [{ text: '⬅️ Orqaga', callback_data: 'own:m:0' }],
+      ],
+    },
+  };
+}
+
+/** One admin with a toggle for each permission. */
+async function staffCard(userId) {
+  const row = await getStaff(userId);
+  if (!row) {
+    return {
+      text: '❌ Bu admin topilmadi.',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Orqaga', callback_data: 'own:st' }]] },
+    };
+  }
+  const mine = await permsOf(userId);
+  const kb = PERMS.map((p) => [
+    { text: `${mine.includes(p.key) ? '✅' : '⬜️'} ${p.label}`, callback_data: `own:sp:${userId}:${p.key}` },
+  ]);
+  return {
+    text: [
+      `👤 <b>${escapeHtml(row.name || String(userId))}</b>`,
+      `🆔 <code>${escapeHtml(String(userId))}</code>`,
+      '',
+      `Ruxsatlar: <b>${mine.length}</b> / ${PERMS.length}`,
+      'Tugmani bossangiz ruxsat yoqiladi yoki o‘chadi:',
+    ].join('\n'),
+    reply_markup: {
+      inline_keyboard: [
+        ...kb,
+        [{ text: '🗑 Adminni o‘chirish', callback_data: `own:sd:${userId}` }],
+        [{ text: '⬅️ Orqaga', callback_data: 'own:st' }],
+      ],
+    },
+  };
+}
+
+/** The private message that follows «➕ Admin qo‘shish» carries the new admin. */
+export async function handleStaffInput(message) {
+  const owner = message.from?.id;
+  if (!owner || !isOwner(owner)) return false;
+  if (!(await isAddingAdmin(owner))) return false;
+  const raw = String(message.text ?? '').trim();
+  const forwarded = message.forward_from?.id ?? message.forward_origin?.sender_user?.id;
+  let id = /^\d{5,}$/.test(raw) ? raw : '';
+  if (id && isOwner(Number(id))) id = '';
+  if (!id && forwarded) id = String(forwarded);
+  if (!id) {
+    await tg
+      .sendMessage(owner, '❌ ID topilmadi. Raqam yuboring yoki foydalanuvchi xabarini forward qiling.')
+      .catch(() => {});
+    return true;
+  }
+  const name =
+    message.forward_from?.first_name ?? message.forward_origin?.sender_user?.first_name ?? '';
+  await addStaff(id, { perms: DEFAULT_PERMS, addedBy: String(owner), name });
+  await stopAddAdmin(owner);
+  await showTo(owner, await staffCard(id));
+  return true;
+}
+
 /** Private-chat commands for the bot admin. Returns true when it handled the text. */
 export async function handleOwnerMessage(message) {
   const text = String(message.text ?? '').trim();
@@ -335,22 +471,24 @@ export async function handleOwnerMessage(message) {
   const cmd = m[1].toLowerCase();
   const args = (m[2] ?? '').trim();
   const here = message.chat.id;
+  const from = message.from?.id;
 
-  if (['start', 'help', 'admin', 'panel', 'menu'].includes(cmd)) {
-    await showTo(here, await ownerMenu(0));
-    return true;
-  }
-  if (['groups', 'chats', 'guruhlar'].includes(cmd)) {
-    await showTo(here, await ownerMenu(0));
+  // The owner and the staff admins share this panel; everyone else gets the guest flow.
+  if (!from || !(isOwner(from) || (await isBotStaff(from)))) return false;
+  const noPerm = '❌ Sizda bu amal uchun ruxsat yo‘q.';
+
+  if (['start', 'help', 'admin', 'panel', 'menu', 'groups', 'chats', 'guruhlar'].includes(cmd)) {
+    await showTo(here, await ownerMenu(0, from));
     return true;
   }
   if (cmd === 'stats' || cmd === 'statistika') {
+    if (!(await hasPerm(from, 'stats'))) return tg.sendMessage(here, noPerm).then(() => true);
     await showTo(here, await statsMessage());
     return true;
   }
   if (cmd === 'link' || cmd === 'havola') {
     if (!args) {
-      await showTo(here, await ownerMenu(0));
+      await showTo(here, await ownerMenu(0, from));
       return true;
     }
     const chatId = await resolveChat(args);
@@ -358,18 +496,27 @@ export async function handleOwnerMessage(message) {
       await tg.sendMessage(here, '❌ Guruhni ko‘rsating: <code>/link -1001234567890</code> yoki <code>/link @guruh</code>');
       return true;
     }
+    if (!(await canManageGroup(from, chatId)) || !(await hasPerm(from, 'invites'))) {
+      return tg.sendMessage(here, noPerm).then(() => true);
+    }
     await showTo(here, await linkMessage(chatId));
     return true;
   }
   if (cmd === 'newlink' || cmd === 'yangilink') {
     if (!args) return tg.sendMessage(here, '❌ <code>/newlink &lt;guruh id yoki @username&gt;</code>').then(() => true);
     const chatId = await resolveChat(args);
+    if (!(await canManageGroup(from, chatId)) || !(await hasPerm(from, 'invites'))) {
+      return tg.sendMessage(here, noPerm).then(() => true);
+    }
     await showTo(here, await linkMessage(chatId, { refresh: true }));
     return true;
   }
   if (cmd === 'revokelink' || cmd === 'revoke' || cmd === 'bekor') {
     if (!args) return tg.sendMessage(here, '❌ <code>/revokelink &lt;guruh id yoki @username&gt;</code>').then(() => true);
     const chatId = await resolveChat(args);
+    if (!(await canManageGroup(from, chatId)) || !(await hasPerm(from, 'invites'))) {
+      return tg.sendMessage(here, noPerm).then(() => true);
+    }
     const res = await revokeAllLinks(chatId);
     await tg.sendMessage(
       here,
@@ -398,13 +545,42 @@ export async function handleOwnerMessage(message) {
   }
   if (['cancel', 'bekor'].includes(cmd)) {
     await clearBroadcast(here);
-    await showTo(here, await ownerMenu(0));
+    await stopAddAdmin(from);
+    await showTo(here, await ownerMenu(0, from));
+    return true;
+  }
+  if (['admins', 'team', 'adminlar'].includes(cmd)) {
+    if (!isOwner(from)) return tg.sendMessage(here, '❌ Adminlarni boshqarish faqat bosh admin uchun.').then(() => true);
+    await stopAddAdmin(from);
+    await showTo(here, await staffPanel());
+    return true;
+  }
+  if (cmd === 'addadmin') {
+    if (!isOwner(from)) return tg.sendMessage(here, '❌ Faqat bosh admin admin qo‘sha oladi.').then(() => true);
+    if (!args) {
+      await startAddAdmin(from);
+      await tg.sendMessage(here, ADD_ADMIN_TEXT);
+      return true;
+    }
+    const id = args.replace(/[^\d]/g, '');
+    if (!id) return tg.sendMessage(here, '❌ <code>/addadmin 123456789</code>').then(() => true);
+    await addStaff(id, { perms: DEFAULT_PERMS, addedBy: String(from) });
+    await showTo(here, await staffCard(id));
+    return true;
+  }
+  if (cmd === 'deladmin') {
+    if (!isOwner(from)) return tg.sendMessage(here, '❌ Faqat bosh admin adminni o‘chiradi.').then(() => true);
+    const id = args.replace(/[^\d]/g, '');
+    if (!id) return tg.sendMessage(here, '❌ <code>/deladmin 123456789</code>').then(() => true);
+    await removeStaff(id);
+    await showTo(here, await staffPanel());
     return true;
   }
   if (cmd === 'leave' || cmd === 'chiqish') {
     if (!args) return tg.sendMessage(here, '❌ <code>/leave &lt;guruh id&gt;</code>').then(() => true);
     const chatId = await resolveChat(args);
-    await showTo(here, leaveConfirm(chatId));
+    if (!(await canManageGroup(from, chatId))) return tg.sendMessage(here, noPerm).then(() => true);
+    await showTo(here, await leaveConfirm(chatId));
     return true;
   }
   if (cmd === 'id') {
@@ -417,7 +593,8 @@ export async function handleOwnerMessage(message) {
 /** Callback buttons of the owner panel: own:<action>:<arg> */
 export async function handleOwnerCallback(query) {
   const answer = (text = '', alert = false) => tg.answerCallback(query.id, text, alert).catch(() => {});
-  if (!isOwner(query.from?.id)) {
+  const from = query.from?.id;
+  if (!from || !(isOwner(from) || (await isBotStaff(from)))) {
     await answer('❌ Bu faqat bot admini uchun.', true);
     return true;
   }
@@ -439,20 +616,81 @@ export async function handleOwnerCallback(query) {
       await answer();
       return true;
     case 'm':
-      await show(await ownerMenu(Number(arg) || 0));
+      await show(await ownerMenu(Number(arg) || 0, from));
       return true;
     case 'g':
-      await show(await groupCard(arg));
+      await show(await groupCard(arg, from));
       return true;
+    case 'st':
+      if (!isOwner(from)) {
+        await answer('❌ Faqat bosh admin.', true);
+        return true;
+      }
+      await show(await staffPanel());
+      return true;
+    case 'sx':
+      if (!isOwner(from)) {
+        await answer('❌ Faqat bosh admin.', true);
+        return true;
+      }
+      await startAddAdmin(from);
+      await tg.sendMessage(from, ADD_ADMIN_TEXT).catch(() => {});
+      await answer('ID yuboring');
+      return true;
+    case 'sa':
+      if (!isOwner(from)) {
+        await answer('❌ Faqat bosh admin.', true);
+        return true;
+      }
+      await show(await staffCard(parts[2]));
+      return true;
+    case 'sp': {
+      if (!isOwner(from)) {
+        await answer('❌ Faqat bosh admin.', true);
+        return true;
+      }
+      const id = parts[2];
+      const perm = parts[3] ?? '';
+      const next = await togglePerm(id, perm);
+      if (!next) {
+        await answer('Ruxsat topilmadi.', true);
+        return true;
+      }
+      await show(await staffCard(id));
+      await answer(next.includes(perm) ? 'Yoqildi' : 'O‘chirildi');
+      return true;
+    }
+    case 'sd': {
+      if (!isOwner(from)) {
+        await answer('❌ Faqat bosh admin.', true);
+        return true;
+      }
+      await removeStaff(parts[2]);
+      await show(await staffPanel());
+      await answer('Admin o‘chirildi');
+      return true;
+    }
     case 'lnk':
+      if (!(await canManageGroup(from, arg)) || !(await hasPerm(from, 'invites'))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
       await show(await linkMessage(arg));
       return true;
     case 'new': {
+      if (!(await canManageGroup(from, arg)) || !(await hasPerm(from, 'invites'))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
       const payload = await linkMessage(arg, { refresh: true });
       await show(payload);
       return true;
     }
     case 'rev': {
+      if (!(await canManageGroup(from, arg)) || !(await hasPerm(from, 'invites'))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
       const res = await revokeAllLinks(arg);
       await show(await linkMessage(arg));
       await answer(res.ok ? 'Havolalar bekor qilindi, yangisi tayyor' : `Xatolik: ${res.error}`, !res.ok);
@@ -530,12 +768,24 @@ export async function handleOwnerCallback(query) {
       return true;
     }
     case 'stats':
+      if (!(await hasPerm(from, 'stats'))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
       await show(await statsMessage());
       return true;
     case 'leave':
-      await show(leaveConfirm(arg));
+      if (!(await canManageGroup(from, arg))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
+      await show(await leaveConfirm(arg));
       return true;
     case 'leave2': {
+      if (!(await canManageGroup(from, arg))) {
+        await answer('❌ Ruxsat yo‘q.', true);
+        return true;
+      }
       await tg.leaveChat(arg).catch(() => {});
       await forgetChat(arg).catch(() => {});
       await show({

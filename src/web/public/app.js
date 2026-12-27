@@ -5,6 +5,39 @@
   const esc = (s) =>
     String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+  // Dashboard: live search and state filter over the group cards.
+  const cardsWrap = document.getElementById('chat-cards');
+  if (cardsWrap) {
+    const cards = [...cardsWrap.querySelectorAll('.card.chat')];
+    const chips = [...document.querySelectorAll('#chat-filter .chip')];
+    const input = document.getElementById('chat-search');
+    const noHits = document.getElementById('no-hits');
+    let query = '';
+    let state = 'all';
+    const apply = () => {
+      let shown = 0;
+      for (const card of cards) {
+        const okName = !query || (card.dataset.name || '').includes(query);
+        const okState = state === 'all' || card.dataset.state === state;
+        const show = okName && okState;
+        card.hidden = !show;
+        if (show) shown += 1;
+      }
+      if (noHits) noHits.hidden = shown > 0 || !cards.length;
+    };
+    input?.addEventListener('input', () => {
+      query = input.value.trim().toLowerCase();
+      apply();
+    });
+    for (const chip of chips) {
+      chip.addEventListener('click', () => {
+        state = chip.dataset.filter || 'all';
+        for (const c of chips) c.classList.toggle('on', c === chip);
+        apply();
+      });
+    }
+  }
+
   const say = (el, text, cls) => {
     if (!el) return;
     el.textContent = text;

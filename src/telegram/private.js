@@ -6,7 +6,13 @@ import { isOwner } from '../config.js';
 import { panelUrl } from '../core/links.js';
 import { getCaptcha, dropCaptchaRow, markVerified, makeCaptcha, saveCaptcha } from '../core/gate.js';
 import { unmute, mute } from '../core/punish.js';
-import { handleOwnerMessage, handleBroadcastContent, ownerMenu } from '../handlers/owner.js';
+import {
+  handleOwnerMessage,
+  handleBroadcastContent,
+  handleStaffInput,
+  ownerMenu,
+} from '../handlers/owner.js';
+import { isBotStaff } from '../core/staff.js';
 import {
   SUPPORT_BUTTON,
   SUPPORT_TEXT,
@@ -106,8 +112,9 @@ export async function handlePrivate(message) {
     return;
   }
 
-  // Guests can only write to the admin. Everything else of the bot is the admin's.
-  if (!isOwner(message.from.id)) {
+  // Guests can only write to the admin. The owner and the staff admins get the panel.
+  const owner = isOwner(message.from.id);
+  if (!owner && !(await isBotStaff(message.from.id).catch(() => false))) {
     await rememberUser(message.from).catch(() => {});
     await handleGuest(message, lang).catch((err) => console.error('guest', err?.message));
     return;
@@ -117,6 +124,9 @@ export async function handlePrivate(message) {
 
   // The admin answers a guest by replying to the forwarded message.
   if (message.reply_to_message && (await deliverAdminReply(message).catch(() => false))) return;
+
+  // «➕ Admin qo‘shish» waits for the next message: it is the new admin's ID.
+  if (owner && (await handleStaffInput(message).catch(() => false))) return;
 
   if (/^[/!][a-zA-Z]/.test(text.trim())) {
     const handled = await handleOwnerMessage(message).catch((err) => {
@@ -152,8 +162,8 @@ export async function handlePrivate(message) {
 }
 
 /** Shown when the admin opens the panel from the group menu. */
-export async function sendOwnerMenu(chatId) {
-  const menu = await ownerMenu(0);
+export async function sendOwnerMenu(chatId, userId = chatId) {
+  const menu = await ownerMenu(0, userId);
   return tg.sendMessage(chatId, menu.text, {
     reply_markup: menu.reply_markup,
   });

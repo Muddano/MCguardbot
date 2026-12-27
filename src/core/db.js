@@ -132,6 +132,14 @@ CREATE TABLE IF NOT EXISTS users (
   last_seen  INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS staff (
+  user_id    TEXT PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  perms      TEXT NOT NULL DEFAULT '[]',
+  added_by   TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS support (
   owner_chat TEXT NOT NULL,
   message_id INTEGER NOT NULL,
